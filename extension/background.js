@@ -552,7 +552,7 @@ async function handleCommand(action, params) {
     }
 
     const url = tab.url || "";
-    if (/^(chrome|edge|about|internet|chrome-extension):\/\//i.test(url)) {
+    if (/^(chrome|edge|about|internet|brave|whale|vivaldi|arc|chrome-extension):\/\//i.test(url)) {
       return {
         ok: false,
         tab_id: tab.id,

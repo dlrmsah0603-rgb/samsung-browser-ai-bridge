@@ -100,7 +100,7 @@ python server.py
 | :--- | :--- | :--- |
 | `BRIDGE_HOST` | `127.0.0.1` | 로컬 WebSocket 바인딩 주소 |
 | `BRIDGE_PORT` | `8765` | 로컬 WebSocket 포트 (`extension/background.js`의 `WS_URL`과 일치해야 함) |
-| `SAMSUNG_BROWSER_PATH` | 자동 탐색 | `samsunginternet.exe` 직접 경로 지정 |
+| `BROWSER_PATH` | 자동 탐색 | 자동 실행할 Chromium 브라우저 `.exe` 직접 경로 지정 (`SAMSUNG_BROWSER_PATH`도 호환) |
 | `BRIDGE_DISABLE_BG_THROTTLING` | `1` | 브릿지 자동 실행 시 백그라운드 스로틀링 해제 플래그 전달 (`0`으로 끄기) |
 
 ### 백그라운드 스로틀링 해제 참고
@@ -110,6 +110,21 @@ python server.py
   - `--disable-backgrounding-occluded-windows`
 - 이미 실행 중인 브라우저에는 적용되지 않으며, 브라우저 프로세스를 완전히 종료하면 해제됩니다.
 - 모든 창·모든 탭에 적용되므로 배터리/CPU 절약이 필요하면 `BRIDGE_DISABLE_BG_THROTTLING=0`으로 끌 수 있습니다.
+
+---
+
+## 호환성 (다른 브라우저 / 다른 AI 클라이언트)
+
+### Chromium 기반 다른 브라우저
+- 표준 Manifest V3 `chrome.*` API만 사용하므로 **Chrome, Edge, Brave, Naver Whale** 등 대부분의 Chromium 브라우저에서 코드 수정 없이 동작합니다.
+- 각 브라우저의 확장 관리 페이지(`chrome://extensions`, `edge://extensions`, `whale://extensions` 등)에서 개발자 모드로 `extension/` 폴더를 로드하면 됩니다.
+- 자동 실행 탐색 순서: `BROWSER_PATH` (또는 `SAMSUNG_BROWSER_PATH`) → Samsung Internet → Google Chrome → Microsoft Edge → Brave → Naver Whale.
+- 여러 브라우저에 동시에 확장을 켜 두면 WebSocket 연결 1개만 유지되므로 **마지막에 연결된 브라우저**가 제어 대상이 됩니다.
+
+### MCP를 지원하는 다른 AI 클라이언트
+- 표준 **MCP stdio**와 공식 Python `mcp` SDK(`1.x`/`2.x` 호환)만 사용하므로 **Claude Desktop, Cursor, Windsurf, Cline, Gemini CLI** 등에서도 동일하게 연결할 수 있습니다.
+- 각 클라이언트의 MCP 설정 파일에 같은 `command` / `args`를 등록하면 됩니다.
+- 두 AI 클라이언트를 **동시에** 실행하면 `127.0.0.1:8765` 포트 충돌이 나므로, 한 번에 하나만 사용하거나 각자 다른 `BRIDGE_PORT`와 `extension/background.js`의 `WS_URL`을 지정해야 합니다.
 
 ---
 

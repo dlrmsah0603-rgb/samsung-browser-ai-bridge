@@ -61,39 +61,91 @@ def _normalize_http_url(url: str) -> tuple[str | None, str | None]:
     return raw, None
 
 
-def _find_samsung_browser_exe() -> str | None:
-    env_path = os.getenv("SAMSUNG_BROWSER_PATH", "").strip()
-    if env_path and os.path.isfile(env_path):
-        return env_path
+KNOWN_BROWSERS: list[tuple[str, str, list[str]]] = [
+    (
+        "Samsung Internet",
+        "samsunginternet.exe",
+        [
+            r"C:\Program Files\Samsung\Internet\Application\samsunginternet.exe",
+            r"C:\Program Files (x86)\Samsung\Internet\Application\samsunginternet.exe",
+            r"%LOCALAPPDATA%\Samsung\Internet\Application\samsunginternet.exe",
+        ],
+    ),
+    (
+        "Google Chrome",
+        "chrome.exe",
+        [
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe",
+        ],
+    ),
+    (
+        "Microsoft Edge",
+        "msedge.exe",
+        [
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        ],
+    ),
+    (
+        "Brave",
+        "brave.exe",
+        [
+            r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
+            r"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\Application\brave.exe",
+        ],
+    ),
+    (
+        "Naver Whale",
+        "whale.exe",
+        [
+            r"C:\Program Files\Naver\Naver Whale\Application\whale.exe",
+            r"%LOCALAPPDATA%\Naver\Naver Whale\Application\whale.exe",
+        ],
+    ),
+]
 
-    if sys.platform == "win32":
-        subkey = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\samsunginternet.exe"
-        for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
-            try:
-                with winreg.OpenKey(hive, subkey) as key:
-                    val, _ = winreg.QueryValueEx(key, "")
-                    if val and os.path.isfile(val):
-                        return val
-            except OSError:
-                continue
 
-    fallback_paths = [
-        r"C:\Program Files\Samsung\Internet\Application\samsunginternet.exe",
-        r"C:\Program Files (x86)\Samsung\Internet\Application\samsunginternet.exe",
-        os.path.expandvars(r"%LOCALAPPDATA%\Samsung\Internet\Application\samsunginternet.exe"),
-    ]
-    for path in fallback_paths:
-        if os.path.isfile(path):
-            return path
-    return None
+def _find_browser_exe() -> tuple[str | None, str | None, str | None]:
+    """Return (executable_path, image_name, display_name) for the target Chromium browser."""
+    for env_key in ("BROWSER_PATH", "SAMSUNG_BROWSER_PATH"):
+        env_path = os.getenv(env_key, "").strip()
+        if env_path and os.path.isfile(env_path):
+            image_name = os.path.basename(env_path)
+            return env_path, image_name, image_name
+
+    for display_name, image_name, fallback_templates in KNOWN_BROWSERS:
+        if sys.platform == "win32":
+            subkey = rf"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{image_name}"
+            for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+                try:
+                    with winreg.OpenKey(hive, subkey) as key:
+                        val, _ = winreg.QueryValueEx(key, "")
+                        if val and os.path.isfile(val):
+                            return val, image_name, display_name
+                except OSError:
+                    continue
+
+        for template in fallback_templates:
+            path = os.path.expandvars(template)
+            if os.path.isfile(path):
+                return path, image_name, display_name
+
+    return None, None, None
 
 
-def _is_samsung_browser_running_sync() -> bool:
+def _is_browser_running_sync(target_image: str | None = None) -> bool:
     if sys.platform != "win32":
         return False
+    target_names = (
+        {target_image.lower()}
+        if target_image
+        else {image_name.lower() for _, image_name, _ in KNOWN_BROWSERS}
+    )
     try:
         proc = subprocess.run(
-            ["tasklist", "/FI", "IMAGENAME eq samsunginternet.exe", "/NH"],
+            ["tasklist", "/FO", "CSV", "/NH"],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -103,7 +155,13 @@ def _is_samsung_browser_running_sync() -> bool:
             timeout=5,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-        return "samsunginternet.exe" in (proc.stdout or "").lower()
+        for line in (proc.stdout or "").splitlines():
+            if not line.startswith('"'):
+                continue
+            name = line.split('"', 2)[1].lower()
+            if name in target_names:
+                return True
+        return False
     except Exception as exc:
         logger.warning("Failed to check running processes: %s", exc)
         return False
@@ -130,16 +188,18 @@ def _build_launch_command(exe: str, startup_url: str = "") -> list[str]:
     return cmd
 
 
-def _spawn_samsung_browser_sync(startup_url: str = "") -> tuple[bool, str]:
-    exe = _find_samsung_browser_exe()
+def _spawn_browser_sync(startup_url: str = "") -> tuple[bool, str, str]:
+    exe, _image, display_name = _find_browser_exe()
     if exe:
         cmd = _build_launch_command(exe, startup_url)
         target = exe
+        label = display_name or os.path.basename(exe)
     elif sys.platform == "win32":
         cmd = ["explorer.exe", r"shell:AppsFolder\Internet"]
         target = r"shell:AppsFolder\Internet"
+        label = "Samsung Internet"
     else:
-        return False, "Samsung Internet auto-launch is only supported on Windows."
+        return False, "", "Browser auto-launch is only supported on Windows."
 
     try:
         creationflags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(
@@ -153,9 +213,9 @@ def _spawn_samsung_browser_sync(startup_url: str = "") -> tuple[bool, str]:
             close_fds=True,
             creationflags=creationflags,
         )
-        return True, target
+        return True, target, label
     except Exception as exc:
-        return False, str(exc)
+        return False, label, str(exc)
 
 
 async def _ensure_browser_connected(
@@ -168,7 +228,8 @@ async def _ensure_browser_connected(
         if _extension_ws is not None:
             return True, {"already_running": True}
 
-        running = await asyncio.to_thread(_is_samsung_browser_running_sync)
+        _exe, target_image, target_label = _find_browser_exe()
+        running = await asyncio.to_thread(_is_browser_running_sync, target_image)
         if running:
             try:
                 await asyncio.wait_for(_extension_connected.wait(), timeout=RECONNECT_WAIT_SEC)
@@ -177,8 +238,8 @@ async def _ensure_browser_connected(
                 return False, {
                     "ok": False,
                     "error": (
-                        "Samsung Internet is running, but the bridge extension is not connected. "
-                        "Reload/enable the extension in internet://extensions."
+                        f"{target_label or 'A Chromium browser'} is running, but the bridge extension "
+                        "is not connected. Reload/enable the extension in the browser extensions page."
                     ),
                 }
 
@@ -187,28 +248,29 @@ async def _ensure_browser_connected(
                 "ok": False,
                 "error": (
                     "Browser extension is not connected. "
-                    "Make sure Samsung Internet is open and the extension is loaded."
+                    "Make sure a Chromium browser is open and the extension is loaded."
                 ),
             }
 
-        ok, target = await asyncio.to_thread(_spawn_samsung_browser_sync, startup_url)
+        ok, target, label = await asyncio.to_thread(_spawn_browser_sync, startup_url)
         if not ok:
             return False, {
                 "ok": False,
-                "error": f"Failed to launch Samsung Internet: {target}",
+                "error": f"Failed to launch {target or 'browser'}: {label}",
             }
 
-        logger.info("Launched Samsung Internet (%s); waiting for extension...", target)
+        logger.info("Launched %s (%s); waiting for extension...", label, target)
         try:
             await asyncio.wait_for(_extension_connected.wait(), timeout=LAUNCH_WAIT_SEC)
-            return True, {"launched": True, "executable": target}
+            return True, {"launched": True, "browser": label, "executable": target}
         except asyncio.TimeoutError:
             return False, {
                 "ok": False,
                 "launched": True,
+                "browser": label,
                 "executable": target,
                 "error": (
-                    f"Launched Samsung Internet ({target}), but the bridge extension "
+                    f"Launched {label} ({target}), but the bridge extension "
                     f"did not connect within {LAUNCH_WAIT_SEC:.0f}s."
                 ),
             }
